@@ -1,0 +1,93 @@
+import kivy
+from kivy.app import App
+from kivy.uix.boxlayout import BoxLayout
+from kivy.uix.label import Label
+from kivy.uix.button import Button
+from kivy.clock import Clock
+from datetime import datetime, timedelta
+import threading
+import time
+
+# قائمة بمواعيد الصلاة (توقيت افتراضي - يمكن تعديله حسب المدينة)
+PRAYER_TIMES = [
+    {"name": "الفجر", "time": "04:15"},
+    {"name": "الظهر", "time": "12:00"},
+    {"name": "العصر", "time": "15:30"},
+    {"name": "المغرب", "time": "18:45"},
+    {"name": "العشاء", "time": "20:15"},
+]
+
+def get_next_prayer():
+    now = datetime.now()
+    today = now.date()
+    for prayer in PRAYER_TIMES:
+        prayer_time = datetime.strptime(prayer["time"], "%H:%M").replace(year=now.year, month=now.month, day=now.day)
+        if now < prayer_time:
+            return prayer["name"], prayer_time
+    # إذا انتهت كل الصلوات اليوم، نعيد الفجر لليوم التالي
+    next_fajr = datetime.strptime(PRAYER_TIMES[0]["time"], "%H:%M").replace(year=now.year, month=now.month, day=now.day) + timedelta(days=1)
+    return PRAYER_TIMES[0]["name"], next_fajr
+
+class PrayerReminder(BoxLayout):
+    def __init__(self, **kwargs):
+        super().__init__(orientation='vertical', **kwargs)
+        self.title = Label(text="مواعيد الصلاة اليوم", font_size=28, size_hint=(1, 0.2))
+        self.add_widget(self.title)
+
+        self.prayer_labels = []
+        for prayer in PRAYER_TIMES:
+            lbl = Label(text=f"{prayer['name']}: {prayer['time']}", font_size=22)
+            self.prayer_labels.append(lbl)
+            self.add_widget(lbl)
+
+        self.next_prayer_label = Label(text="", font_size=24, color=(0,0.4,0,1), size_hint=(1, 0.2))
+        self.add_widget(self.next_prayer_label)
+
+        self.reminder_btn = Button(text="تفعيل التذكير", font_size=20, size_hint=(1, 0.15))
+        self.reminder_btn.bind(on_press=self.start_reminder)
+        self.add_widget(self.reminder_btn)
+
+        self.reminder_active = False
+        Clock.schedule_interval(self.update_next_prayer, 1)
+
+    def update_next_prayer(self, dt):
+        name, time_obj = get_next_prayer()
+        now = datetime.now()
+        diff = time_obj - now
+        hours, remainder = divmod(int(diff.total_seconds()), 3600)
+        minutes, seconds = divmod(remainder, 60)
+        self.next_prayer_label.text = f"الصلاة القادمة: {name} بعد {hours:02d}:{minutes:02d}:{seconds:02d}"
+
+    def start_reminder(self, instance):
+        if not self.reminder_active:
+            self.reminder_active = True
+            self.reminder_btn.text = "التذكير مفعل"
+            threading.Thread(target=self.reminder_thread, daemon=True).start()
+
+    def reminder_thread(self):
+        while self.reminder_active:
+            name, time_obj = get_next_prayer()
+            now = datetime.now()
+            wait_seconds = (time_obj - now).total_seconds()
+            if wait_seconds > 0:
+                time.sleep(wait_seconds)
+            # عند حلول وقت الصلاة
+            self.show_notification(name)
+            # ننتظر دقيقة حتى لا تتكرر الإشعارات لنفس الصلاة
+            time.sleep(60)
+
+    def show_notification(self, prayer_name):
+        from kivy.core.window import Window
+        from kivy.uix.popup import Popup
+        popup = Popup(title="تنبيه الصلاة",
+                      content=Label(text=f"حان الآن موعد صلاة {prayer_name}"),
+                      size_hint=(0.7, 0.3))
+        popup.open()
+
+class PrayerApp(App):
+    def build(self):
+        return PrayerReminder()
+
+if __name__ == "__main__":
+    PrayerApp().run()
+
